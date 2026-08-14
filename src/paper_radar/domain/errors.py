@@ -69,6 +69,17 @@ class SourceParseError(SourceError):
 class SourceRequestError(SourceError):
     """A source permanently rejected a request, such as a terminal HTTP 4xx."""
 
+    def __init__(
+        self,
+        message: str,
+        *,
+        source: str = "unknown",
+        status_code: int | None = None,
+        response_body: str | None = None,
+    ) -> None:
+        self.response_body = response_body
+        super().__init__(message, source=source, status_code=status_code)
+
 
 class FullTextUnavailable(PaperRadarError):
     """No lawful, usable full-text representation is available."""

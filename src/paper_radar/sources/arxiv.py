@@ -464,9 +464,18 @@ class ArxivSource:
                         status_code=response.status_code,
                     )
                 self._retry_count += 1
+                # A normal three-second request interval is not a recovery
+                # window once arXiv has started returning 429. If the server
+                # omits Retry-After, use the existing bounded ceiling as a
+                # conservative cooldown without adding more attempts.
+                rate_limit_fallback = (
+                    self._max_retry_after
+                    if response.status_code == httpx.codes.TOO_MANY_REQUESTS and retry_after is None
+                    else 0.0
+                )
                 delay = max(
                     self._backoff_seconds(attempt),
-                    retry_after or 0.0,
+                    retry_after or rate_limit_fallback,
                 )
                 logger.warning(
                     "Retrying transient arXiv HTTP response",
@@ -474,6 +483,7 @@ class ArxivSource:
                         "source": self.name,
                         "retry_number": attempt + 1,
                         "status_code": response.status_code,
+                        "retry_delay_seconds": delay,
                     },
                 )
                 await self._sleep(delay)

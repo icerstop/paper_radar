@@ -7,7 +7,7 @@ import httpx
 import pytest
 
 from paper_radar.domain.errors import SourceParseError, SourceRateLimited, SourceRequestError
-from paper_radar.sources.arxiv import ArxivSource, parse_atom_response
+from paper_radar.sources.arxiv import ArxivSource, RequestPacer, parse_atom_response
 
 FIXTURES = Path(__file__).parents[1] / "fixtures"
 
@@ -254,6 +254,84 @@ async def test_retry_after_above_configured_ceiling_fails_without_retrying_early
     assert delays == []
     assert exc_info.value.retry_after == 120
     assert exc_info.value.status_code == 429
+
+
+@pytest.mark.asyncio
+async def test_headerless_rate_limit_uses_conservative_bounded_cooldown() -> None:
+    now = 0.0
+    starts: list[float] = []
+    delays: list[float] = []
+
+    def monotonic() -> float:
+        return now
+
+    async def fake_sleep(delay: float) -> None:
+        nonlocal now
+        delays.append(delay)
+        now += delay
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        starts.append(now)
+        return httpx.Response(429, request=request)
+
+    pacer = RequestPacer(3.0, sleep=fake_sleep, monotonic=monotonic)
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        source = ArxivSource(
+            categories=["cs.CL"],
+            max_retries=3,
+            max_retry_after_seconds=60,
+            client=client,
+            sleep=fake_sleep,
+            pacer=pacer,
+        )
+        with pytest.raises(SourceRateLimited) as exc_info:
+            await _collect(source)
+
+    assert starts == [0.0, 60.0, 120.0, 180.0]
+    assert delays == [60.0, 60.0, 60.0]
+    assert source.retry_count == 3
+    assert exc_info.value.retry_after is None
+
+
+@pytest.mark.asyncio
+async def test_rate_limit_honors_explicit_retry_after_instead_of_fallback() -> None:
+    now = 0.0
+    starts: list[float] = []
+    delays: list[float] = []
+
+    def monotonic() -> float:
+        return now
+
+    async def fake_sleep(delay: float) -> None:
+        nonlocal now
+        delays.append(delay)
+        now += delay
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        starts.append(now)
+        if len(starts) == 1:
+            return httpx.Response(429, headers={"Retry-After": "10"}, request=request)
+        return httpx.Response(
+            200,
+            content=_feed(entries="", total=0, start=0, items=0),
+            request=request,
+        )
+
+    pacer = RequestPacer(3.0, sleep=fake_sleep, monotonic=monotonic)
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        source = ArxivSource(
+            categories=["cs.CL"],
+            max_retries=3,
+            max_retry_after_seconds=60,
+            client=client,
+            sleep=fake_sleep,
+            pacer=pacer,
+        )
+        assert await _collect(source) == []
+
+    assert starts == [0.0, 10.0, 13.0]
+    assert delays == [10.0, 3.0]
+    assert source.retry_count == 1
 
 
 @pytest.mark.asyncio

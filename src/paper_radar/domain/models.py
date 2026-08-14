@@ -132,6 +132,24 @@ class EnrichmentTarget(DomainModel):
         return self
 
 
+class ProviderRecordRejection(DomainModel):
+    """One parseable provider record rejected before reconciliation."""
+
+    record: PaperRecord
+    target_canonical_id: str = Field(min_length=1)
+    requested_lookup: str = Field(min_length=1)
+    conflict_type: str = Field(min_length=1)
+    message: str = Field(min_length=1)
+    incoming_identifiers: dict[str, str] = Field(default_factory=dict)
+    details: dict[str, JsonValue] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def targets_the_record_canonical_id(self) -> Self:
+        if self.record.canonical_id != self.target_canonical_id:
+            raise ValueError("rejected record must retain its target canonical ID")
+        return self
+
+
 class IngestionRunResult(DomainModel):
     """Structured, aggregate outcome of one ingestion service run."""
 
@@ -185,5 +203,6 @@ __all__ = [
     "IngestionRunResult",
     "JsonValue",
     "PaperRecord",
+    "ProviderRecordRejection",
     "utc_now",
 ]

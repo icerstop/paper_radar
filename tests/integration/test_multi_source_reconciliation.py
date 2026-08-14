@@ -22,8 +22,9 @@ from paper_radar.db.models import (
 from paper_radar.db.session import create_engine, create_session_factory, upgrade_database
 from paper_radar.domain.enums import PublicationStatus, RunStatus
 from paper_radar.domain.errors import SourceUnavailable
-from paper_radar.domain.models import EnrichmentTarget, PaperRecord
+from paper_radar.domain.models import EnrichmentTarget, PaperRecord, ProviderRecordRejection
 from paper_radar.ingestion.service import IngestionService
+from paper_radar.sources.base import ProviderStreamItem
 
 WINDOW_START = datetime(2026, 8, 9, tzinfo=UTC)
 WINDOW_END = datetime(2026, 8, 13, tzinfo=UTC)
@@ -60,7 +61,7 @@ class StaticSource:
 @dataclass(slots=True)
 class StaticEnricher:
     name: str
-    records: list[PaperRecord]
+    records: list[ProviderStreamItem]
     expected_arxiv_id: str | None = None
     failure: Exception | None = None
     retry_count: int = 0
@@ -69,7 +70,7 @@ class StaticEnricher:
     async def enrich(
         self,
         targets: Sequence[EnrichmentTarget],
-    ) -> AsyncIterator[PaperRecord]:
+    ) -> AsyncIterator[ProviderStreamItem]:
         self.retry_count += self.retry_count_increment
         if self.expected_arxiv_id is not None:
             assert any(target.arxiv_id == self.expected_arxiv_id for target in targets)
@@ -389,7 +390,7 @@ async def test_contradictory_exact_doi_is_rejected_and_persisted_without_corrupt
 
     result = await service.run(since=WINDOW_START, until=WINDOW_END)
 
-    assert result.status is RunStatus.PARTIAL_SUCCESS
+    assert result.status is RunStatus.SUCCESS
     assert (result.inserted, result.rejected, result.conflicts) == (1, 1, 1)
     with session_factory() as session:
         assert _count(session, Paper) == 1
@@ -408,7 +409,7 @@ async def test_contradictory_exact_doi_is_rejected_and_persisted_without_corrupt
             select(SourceRunResult).where(SourceRunResult.source_name == "semantic_scholar")
         )
         assert source_result is not None
-        assert source_result.status == "PARTIAL_SUCCESS"
+        assert source_result.status == "SUCCESS"
         assert (source_result.rejected_count, source_result.conflict_count) == (1, 1)
     engine.dispose()
 
@@ -435,7 +436,7 @@ async def test_extreme_exact_doi_title_conflict_is_rejected_without_author_evide
 
     result = await service.run(since=WINDOW_START, until=WINDOW_END)
 
-    assert result.status is RunStatus.PARTIAL_SUCCESS
+    assert result.status is RunStatus.SUCCESS
     assert (result.inserted, result.rejected, result.conflicts) == (1, 1, 1)
     with session_factory() as session:
         paper = session.scalar(select(Paper))
@@ -733,6 +734,131 @@ async def test_provider_failure_after_commit_is_durable_partial_success(
 
 
 @pytest.mark.asyncio
+async def test_provider_lookup_mismatch_is_durable_and_does_not_abort_enrichment(
+    tmp_path: Path,
+) -> None:
+    session_factory, engine = _session_factory(tmp_path)
+    second_doi = "10.5555/paper-radar.second"
+    bad_arxiv_id = "2608.99999"
+    first_target = PaperRecord(
+        title="First exact lookup target",
+        authors=["Ada Example"],
+        published_at=PUBLISHED_AT,
+        arxiv_id=ARXIV_ID,
+        source_name="catalog",
+        source_record_id="catalog-arxiv",
+    )
+    second_target = PaperRecord(
+        title="Second exact lookup target",
+        authors=["Bob Example"],
+        published_at=PUBLISHED_AT,
+        arxiv_id=bad_arxiv_id,
+        doi=second_doi,
+        source_name="catalog",
+        source_record_id="catalog-doi",
+    )
+    rejected_record = PaperRecord(
+        canonical_id=f"arxiv:{ARXIV_ID}",
+        title="Unrelated provider response",
+        authors=["Mallory Example"],
+        published_at=PUBLISHED_AT,
+        arxiv_id=bad_arxiv_id,
+        semantic_scholar_id="b" * 40,
+        source_name="semantic_scholar",
+        source_record_id="b" * 40,
+        source_metadata={"external_ids": {"ArXiv": bad_arxiv_id}},
+    )
+    rejection = ProviderRecordRejection(
+        record=rejected_record,
+        target_canonical_id=f"arxiv:{ARXIV_ID}",
+        requested_lookup=f"ARXIV:{ARXIV_ID}",
+        conflict_type="provider_lookup_mismatch",
+        message="Semantic Scholar batch response contains a mismatched arXiv ID",
+        incoming_identifiers={
+            "arxiv": bad_arxiv_id,
+            "semantic_scholar": "b" * 40,
+        },
+        details={
+            "lookup_namespace": "arxiv",
+            "expected_value": ARXIV_ID,
+            "returned_value": bad_arxiv_id,
+            "raw_external_ids": {"ArXiv": bad_arxiv_id},
+        },
+    )
+    valid_record = PaperRecord(
+        canonical_id=f"arxiv:{bad_arxiv_id}",
+        title=second_target.title,
+        authors=second_target.authors,
+        published_at=PUBLISHED_AT,
+        arxiv_id=bad_arxiv_id,
+        doi=second_doi,
+        semantic_scholar_id="c" * 40,
+        source_name="semantic_scholar",
+        source_record_id="c" * 40,
+    )
+    service = _service(
+        session_factory,
+        sources=[StaticSource("catalog", [first_target, second_target])],
+        enrichers=[StaticEnricher("semantic_scholar", [rejection, valid_record])],
+    )
+
+    first = await service.run(since=WINDOW_START, until=WINDOW_END)
+
+    assert first.status is RunStatus.SUCCESS
+    assert first.source_failures == {}
+    assert first.fetched_by_source == {"catalog": 2, "semantic_scholar": 2}
+    assert (first.inserted, first.updated, first.rejected, first.conflicts) == (2, 1, 1, 1)
+    with session_factory() as session:
+        ingestion_run = session.get(IngestionRun, str(first.run_id))
+        assert ingestion_run is not None
+        assert ingestion_run.status == "SUCCESS"
+        papers = list(session.scalars(select(Paper).order_by(Paper.id)))
+        assert len(papers) == 2
+        first_paper = next(paper for paper in papers if paper.canonical_key == f"arxiv:{ARXIV_ID}")
+        second_paper = next(
+            paper for paper in papers if paper.canonical_key == f"arxiv:{bad_arxiv_id}"
+        )
+        assert bad_arxiv_id not in {identifier.value for identifier in first_paper.identifiers}
+        assert bad_arxiv_id in {identifier.value for identifier in second_paper.identifiers}
+        assert "b" * 40 not in {
+            source.source_record_id for paper in papers for source in paper.sources
+        }
+        conflict = session.scalar(select(ReconciliationConflict))
+        assert conflict is not None
+        assert conflict.conflict_type == "provider_lookup_mismatch"
+        assert conflict.candidate_paper_ids == sorted([first_paper.id, second_paper.id])
+        assert conflict.incoming_identifiers == {
+            "arxiv": bad_arxiv_id,
+            "semantic_scholar": "b" * 40,
+        }
+        assert conflict.details["requested_lookup"] == f"ARXIV:{ARXIV_ID}"
+        assert conflict.details["target_canonical_id"] == f"arxiv:{ARXIV_ID}"
+        assert conflict.details["raw_external_ids"] == {"ArXiv": bad_arxiv_id}
+        source_result = session.scalar(
+            select(SourceRunResult).where(
+                SourceRunResult.ingestion_run_id == str(first.run_id),
+                SourceRunResult.source_name == "semantic_scholar",
+            )
+        )
+        assert source_result is not None
+        assert source_result.status == "SUCCESS"
+        assert source_result.error_type is None
+        assert (source_result.fetched_count, source_result.updated_count) == (2, 1)
+        assert (source_result.rejected_count, source_result.conflict_count) == (1, 1)
+        assert conflict.source_run_result_id == source_result.id
+
+    second = await service.run(since=WINDOW_START, until=WINDOW_END)
+
+    assert second.status is RunStatus.SUCCESS
+    assert second.source_failures == {}
+    with session_factory() as session:
+        conflicts = list(session.scalars(select(ReconciliationConflict)))
+        assert len(conflicts) == 1
+        assert conflicts[0].occurrence_count == 2
+    engine.dispose()
+
+
+@pytest.mark.asyncio
 async def test_retry_diagnostics_are_scoped_to_each_ingestion_run(tmp_path: Path) -> None:
     session_factory, engine = _session_factory(tmp_path)
     source = StaticSource(
@@ -767,7 +893,7 @@ async def test_conflicting_trusted_acl_identifiers_are_quarantined(tmp_path: Pat
 
     result = await service.run(since=WINDOW_START, until=WINDOW_END)
 
-    assert result.status is RunStatus.PARTIAL_SUCCESS
+    assert result.status is RunStatus.SUCCESS
     assert (result.inserted, result.rejected, result.conflicts) == (1, 1, 1)
     with session_factory() as session:
         paper = session.scalar(select(Paper))
@@ -829,7 +955,7 @@ async def test_provider_record_id_mismatches_are_quarantined(tmp_path: Path) -> 
 
     result = await service.run(since=WINDOW_START, until=WINDOW_END)
 
-    assert result.status is RunStatus.PARTIAL_SUCCESS
+    assert result.status is RunStatus.SUCCESS
     assert (result.inserted, result.rejected, result.conflicts) == (0, 2, 2)
     with session_factory() as session:
         assert _count(session, Paper) == 0
@@ -976,7 +1102,7 @@ async def test_late_exact_id_bridge_is_quarantined_as_a_durable_conflict(tmp_pat
 
     result = await service.run(since=WINDOW_START, until=WINDOW_END)
 
-    assert result.status is RunStatus.PARTIAL_SUCCESS
+    assert result.status is RunStatus.SUCCESS
     assert (result.inserted, result.updated, result.rejected, result.conflicts) == (2, 1, 1, 1)
     with session_factory() as session:
         assert _count(session, Paper) == 2

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 from collections.abc import AsyncIterator, Mapping, Sequence
 from datetime import UTC, date, datetime
@@ -12,8 +13,13 @@ from typing import cast
 import httpx
 
 from paper_radar.domain.enums import PublicationStatus
-from paper_radar.domain.errors import NormalizationError, SourceParseError
-from paper_radar.domain.models import EnrichmentTarget, JsonValue, PaperRecord
+from paper_radar.domain.errors import NormalizationError, SourceParseError, SourceRequestError
+from paper_radar.domain.models import (
+    EnrichmentTarget,
+    JsonValue,
+    PaperRecord,
+    ProviderRecordRejection,
+)
 from paper_radar.ingestion.normalize import (
     normalize_doi,
     normalize_semantic_scholar_id,
@@ -26,6 +32,7 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_SEMANTIC_SCHOLAR_API_URL = "https://api.semanticscholar.org/graph/v1"
 MAX_BATCH_SIZE = 500
+NO_VALID_PAPER_IDS_ERROR = "No valid paper ids given"
 
 # Deliberately exclude embeddings, TLDRs, and nested citation/reference
 # payloads.  The aggregate fields below are sufficient for provenance and
@@ -433,44 +440,78 @@ class SemanticScholarEnricher:
         return [lookup for lookup in display if lookup is not None], by_lookup
 
     @staticmethod
-    def _verify_lookup(lookup: str, record: PaperRecord) -> None:
+    def _lookup_identity(lookup: str, record: PaperRecord) -> tuple[str, str, str | None]:
         prefix, separator, raw_identifier = lookup.partition(":")
         try:
             if separator and prefix.casefold() == "doi":
-                if record.doi != normalize_doi(raw_identifier):
-                    raise SourceParseError(
-                        "Semantic Scholar batch response contains a mismatched DOI",
-                        source="semantic_scholar",
-                    )
-            elif separator and prefix.casefold() == "arxiv":
-                if record.arxiv_id != parse_arxiv_id(raw_identifier).base_id:
-                    raise SourceParseError(
-                        "Semantic Scholar batch response contains a mismatched arXiv ID",
-                        source="semantic_scholar",
-                    )
-            elif record.semantic_scholar_id != normalize_semantic_scholar_id(lookup):
-                raise SourceParseError(
-                    "Semantic Scholar batch response contains a mismatched paper ID",
-                    source="semantic_scholar",
-                )
+                return "doi", normalize_doi(raw_identifier), record.doi
+            if separator and prefix.casefold() == "arxiv":
+                return "arxiv", parse_arxiv_id(raw_identifier).base_id, record.arxiv_id
+            return (
+                "semantic_scholar",
+                normalize_semantic_scholar_id(lookup),
+                record.semantic_scholar_id,
+            )
         except NormalizationError as exc:
             raise SourceParseError(
                 f"invalid requested Semantic Scholar lookup {lookup!r}",
                 source="semantic_scholar",
             ) from exc
 
-    async def enrich(self, targets: Sequence[EnrichmentTarget]) -> AsyncIterator[PaperRecord]:
+    @staticmethod
+    def _record_identifiers(record: PaperRecord) -> dict[str, str]:
+        return {
+            namespace: value
+            for namespace, value in {
+                "arxiv": record.arxiv_id,
+                "doi": record.doi,
+                "semantic_scholar": record.semantic_scholar_id,
+                "acl": record.acl_id,
+            }.items()
+            if value is not None
+        }
+
+    @staticmethod
+    def _is_all_miss_batch(error: SourceRequestError) -> bool:
+        if error.status_code != httpx.codes.BAD_REQUEST or error.response_body is None:
+            return False
+        try:
+            payload = json.loads(error.response_body)
+        except json.JSONDecodeError:
+            return False
+        return isinstance(payload, dict) and payload.get("error") == NO_VALID_PAPER_IDS_ERROR
+
+    async def enrich(
+        self,
+        targets: Sequence[EnrichmentTarget],
+    ) -> AsyncIterator[PaperRecord | ProviderRecordRejection]:
         """Yield exact-identifier enrichment records in deterministic batch order."""
 
         lookups, by_lookup = self._lookups(targets)
         seen: dict[str, str] = {}
         for chunk in batched(lookups, self._batch_size):
-            payload = await self._http.request_json(
-                "POST",
-                "/paper/batch",
-                params={"fields": ",".join(SEMANTIC_SCHOLAR_FIELDS)},
-                json={"ids": list(chunk)},
-            )
+            try:
+                payload = await self._http.request_json(
+                    "POST",
+                    "/paper/batch",
+                    params={"fields": ",".join(SEMANTIC_SCHOLAR_FIELDS)},
+                    json={"ids": list(chunk)},
+                )
+            except SourceRequestError as exc:
+                if not self._is_all_miss_batch(exc):
+                    raise
+                # The batch API returns this 400 when every normalized lookup
+                # is currently unresolved, while unresolved items in a mixed
+                # successful batch are represented as null entries.
+                logger.info(
+                    "Semantic Scholar batch contains no resolvable paper IDs",
+                    extra={
+                        "source": self.name,
+                        "operation": "enrichment",
+                        "batch_size": len(chunk),
+                    },
+                )
+                continue
             results = _list(payload, field_name="batch response")
             if len(results) != len(chunk):
                 raise SourceParseError(
@@ -481,8 +522,31 @@ class SemanticScholarEnricher:
                 if item is None:
                     continue
                 record = parse_semantic_scholar_paper(item)
-                self._verify_lookup(lookup, record)
                 target = by_lookup[lookup.casefold()]
+                record = record.model_copy(update={"canonical_id": target.canonical_id})
+                namespace, expected_value, returned_value = self._lookup_identity(lookup, record)
+                if returned_value != expected_value:
+                    label = {
+                        "arxiv": "arXiv ID",
+                        "doi": "DOI",
+                        "semantic_scholar": "paper ID",
+                    }[namespace]
+                    message = f"Semantic Scholar batch response contains a mismatched {label}"
+                    yield ProviderRecordRejection(
+                        record=record,
+                        target_canonical_id=target.canonical_id,
+                        requested_lookup=lookup,
+                        conflict_type="provider_lookup_mismatch",
+                        message=message,
+                        incoming_identifiers=self._record_identifiers(record),
+                        details={
+                            "lookup_namespace": namespace,
+                            "expected_value": expected_value,
+                            "returned_value": returned_value,
+                            "raw_external_ids": record.source_metadata.get("external_ids"),
+                        },
+                    )
+                    continue
                 previous_target = seen.get(record.source_record_id)
                 if previous_target == target.canonical_id:
                     continue
@@ -490,7 +554,7 @@ class SemanticScholarEnricher:
                 # Do not hide a cross-target duplicate. Yielding both exact
                 # claims lets the repository detect the multi-canonical bridge
                 # and persist a durable reconciliation conflict.
-                yield record.model_copy(update={"canonical_id": target.canonical_id})
+                yield record
 
 
 # A descriptive alias keeps source-factory naming consistent while retaining

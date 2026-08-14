@@ -29,7 +29,12 @@ from paper_radar.domain.lifecycle import (
     is_valid_transition,
     validate_transition,
 )
-from paper_radar.domain.models import IngestionRunResult, PaperRecord, utc_now
+from paper_radar.domain.models import (
+    IngestionRunResult,
+    PaperRecord,
+    ProviderRecordRejection,
+    utc_now,
+)
 
 __all__ = [
     "LIFECYCLE_TRANSITIONS",
@@ -45,6 +50,7 @@ __all__ = [
     "PaperRadarError",
     "PaperRecord",
     "PaperStatus",
+    "ProviderRecordRejection",
     "PublicationStatus",
     "RunStatus",
     "SourceError",

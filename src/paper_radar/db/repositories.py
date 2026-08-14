@@ -33,7 +33,7 @@ from paper_radar.domain.enums import (
     UpsertAction,
 )
 from paper_radar.domain.errors import NormalizationError
-from paper_radar.domain.models import EnrichmentTarget, PaperRecord
+from paper_radar.domain.models import EnrichmentTarget, PaperRecord, ProviderRecordRejection
 from paper_radar.ingestion.normalize import (
     normalize_arxiv_id,
     normalize_doi,
@@ -1280,6 +1280,7 @@ class ConflictRepository:
         error: IdentityConflictError,
         seen_at: datetime,
         source_run_result_id: int | None = None,
+        fingerprint_context: dict[str, object] | None = None,
     ) -> int:
         seen_at = _aware_utc(seen_at, field_name="seen_at")
         source_name = record.source_name.strip().casefold()
@@ -1293,15 +1294,16 @@ class ConflictRepository:
         }.items():
             if value is not None:
                 identifiers.setdefault(key, value)
-        fingerprint = _json_hash(
-            {
-                "candidate_paper_ids": error.candidate_paper_ids,
-                "conflict_type": error.conflict_type,
-                "incoming_identifiers": identifiers,
-                "source_name": source_name,
-                "source_record_id": source_record_id,
-            }
-        )
+        fingerprint_payload: dict[str, object] = {
+            "candidate_paper_ids": error.candidate_paper_ids,
+            "conflict_type": error.conflict_type,
+            "incoming_identifiers": identifiers,
+            "source_name": source_name,
+            "source_record_id": source_record_id,
+        }
+        if fingerprint_context:
+            fingerprint_payload["context"] = fingerprint_context
+        fingerprint = _json_hash(fingerprint_payload)
         existing = self._session.scalar(
             select(ReconciliationConflict).where(ReconciliationConflict.fingerprint == fingerprint)
         )
@@ -1331,6 +1333,55 @@ class ConflictRepository:
         self._session.add(conflict)
         self._session.flush()
         return conflict.id
+
+    def record_provider_rejection(
+        self,
+        *,
+        rejection: ProviderRecordRejection,
+        seen_at: datetime,
+        source_run_result_id: int | None = None,
+    ) -> int:
+        """Persist an adapter-level rejection using the normal conflict ledger."""
+
+        candidate_paper_ids: set[int] = set()
+        target_paper_id = self._session.scalar(
+            select(Paper.id).where(Paper.canonical_key == rejection.target_canonical_id)
+        )
+        if target_paper_id is not None:
+            candidate_paper_ids.add(target_paper_id)
+        for raw_namespace, value in rejection.incoming_identifiers.items():
+            try:
+                namespace = IdentifierNamespace(raw_namespace)
+            except ValueError:
+                continue
+            owner_ids = self._session.scalars(
+                select(PaperIdentifier.paper_id).where(
+                    PaperIdentifier.namespace == namespace,
+                    PaperIdentifier.value == value,
+                )
+            )
+            candidate_paper_ids.update(owner_ids)
+        error = IdentityConflictError(
+            rejection.message,
+            conflict_type=rejection.conflict_type,
+            incoming_identifiers=rejection.incoming_identifiers,
+            candidate_paper_ids=tuple(sorted(candidate_paper_ids)),
+            details={
+                **rejection.details,
+                "requested_lookup": rejection.requested_lookup,
+                "target_canonical_id": rejection.target_canonical_id,
+            },
+        )
+        return self.record(
+            record=rejection.record,
+            error=error,
+            seen_at=seen_at,
+            source_run_result_id=source_run_result_id,
+            fingerprint_context={
+                "requested_lookup": rejection.requested_lookup,
+                "target_canonical_id": rejection.target_canonical_id,
+            },
+        )
 
 
 class IngestionRunRepository:

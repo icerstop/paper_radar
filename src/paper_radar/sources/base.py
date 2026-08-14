@@ -4,7 +4,9 @@ from collections.abc import AsyncIterator, Sequence
 from datetime import datetime
 from typing import Protocol
 
-from paper_radar.domain.models import EnrichmentTarget, PaperRecord
+from paper_radar.domain.models import EnrichmentTarget, PaperRecord, ProviderRecordRejection
+
+type ProviderStreamItem = PaperRecord | ProviderRecordRejection
 
 
 class PaperSource(Protocol):
@@ -25,7 +27,7 @@ class PaperEnricher(Protocol):
 
     name: str
 
-    def enrich(self, targets: Sequence[EnrichmentTarget]) -> AsyncIterator[PaperRecord]: ...
+    def enrich(self, targets: Sequence[EnrichmentTarget]) -> AsyncIterator[ProviderStreamItem]: ...
 
 
-__all__ = ["PaperEnricher", "PaperSource"]
+__all__ = ["PaperEnricher", "PaperSource", "ProviderStreamItem"]

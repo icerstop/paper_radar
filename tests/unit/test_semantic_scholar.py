@@ -7,8 +7,8 @@ from pathlib import Path
 import httpx
 import pytest
 
-from paper_radar.domain.errors import SourceParseError, SourceRateLimited
-from paper_radar.domain.models import EnrichmentTarget
+from paper_radar.domain.errors import SourceParseError, SourceRateLimited, SourceRequestError
+from paper_radar.domain.models import EnrichmentTarget, PaperRecord, ProviderRecordRejection
 from paper_radar.sources.semantic_scholar import (
     SEMANTIC_SCHOLAR_FIELDS,
     SemanticScholarEnricher,
@@ -109,6 +109,7 @@ async def test_semantic_scholar_batches_exact_ids_and_sets_target() -> None:
         records = [record async for record in source.enrich([target])]
 
     assert len(records) == 1
+    assert isinstance(records[0], PaperRecord)
     assert records[0].canonical_id == "paper-1"
     request_body = json.loads(requests[0].content)
     assert request_body == {"ids": ["ARXIV:2408.12345"]}
@@ -132,18 +133,163 @@ async def test_semantic_scholar_null_batch_entry_is_a_valid_miss() -> None:
 
 
 @pytest.mark.asyncio
-async def test_semantic_scholar_verifies_external_id_instead_of_trusting_position() -> None:
+async def test_semantic_scholar_all_miss_400_does_not_abort_later_batches() -> None:
+    request_ids: list[list[str]] = []
+    valid_paper = _fixture_paper()
+    valid_external_ids = valid_paper["externalIds"]
+    assert isinstance(valid_external_ids, dict)
+    valid_external_ids["ArXiv"] = "2408.12346"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        assert isinstance(body, dict)
+        ids = body["ids"]
+        assert isinstance(ids, list)
+        request_ids.append(ids)
+        if len(request_ids) == 1:
+            return httpx.Response(
+                400,
+                json={"error": "No valid paper ids given"},
+                request=request,
+            )
+        return httpx.Response(200, json=[valid_paper], request=request)
+
+    targets = [
+        EnrichmentTarget(canonical_id=f"paper-{index}", arxiv_id=arxiv_id)
+        for index, arxiv_id in enumerate(["2408.12344", "2408.12345", "2408.12346"])
+    ]
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        source = SemanticScholarEnricher(
+            batch_size=2,
+            request_delay_seconds=0,
+            client=client,
+        )
+        items = [item async for item in source.enrich(targets)]
+
+    assert request_ids == [
+        ["ARXIV:2408.12344", "ARXIV:2408.12345"],
+        ["ARXIV:2408.12346"],
+    ]
+    assert len(items) == 1
+    assert isinstance(items[0], PaperRecord)
+    assert items[0].canonical_id == "paper-2"
+    assert source.retry_count == 0
+
+
+@pytest.mark.asyncio
+async def test_semantic_scholar_other_400_is_terminal_and_not_retried() -> None:
+    attempts = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal attempts
+        attempts += 1
+        return httpx.Response(
+            400,
+            json={"error": "Bad query parameters"},
+            request=request,
+        )
+
+    target = EnrichmentTarget(canonical_id="paper-1", arxiv_id="2408.12345")
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        source = SemanticScholarEnricher(
+            request_delay_seconds=0,
+            max_retries=3,
+            client=client,
+        )
+        with pytest.raises(SourceRequestError) as exc_info:
+            _ = [item async for item in source.enrich([target])]
+
+    assert attempts == 1
+    assert source.retry_count == 0
+    assert exc_info.value.status_code == 400
+    assert exc_info.value.response_body == '{"error":"Bad query parameters"}'
+
+
+@pytest.mark.parametrize("returned_arxiv_id", ["2408.99999", None])
+@pytest.mark.asyncio
+async def test_semantic_scholar_quarantines_one_mismatch_and_continues_batch(
+    returned_arxiv_id: str | None,
+) -> None:
+    requested_ids = ["2408.12344", "2408.12345", "2408.12346"]
+    payload: list[dict[str, object]] = []
+    for index, arxiv_id in enumerate(requested_ids):
+        paper = _fixture_paper()
+        paper["paperId"] = f"{index + 10:040x}"
+        external_ids = paper["externalIds"]
+        assert isinstance(external_ids, dict)
+        external_ids["ArXiv"] = arxiv_id
+        payload.append(paper)
+    bad_external_ids = payload[1]["externalIds"]
+    assert isinstance(bad_external_ids, dict)
+    if returned_arxiv_id is None:
+        bad_external_ids.pop("ArXiv")
+    else:
+        bad_external_ids["ArXiv"] = returned_arxiv_id
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=payload, request=request)
+
+    targets = [
+        EnrichmentTarget(canonical_id=f"paper-{index}", arxiv_id=arxiv_id)
+        for index, arxiv_id in enumerate(requested_ids)
+    ]
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        source = SemanticScholarEnricher(request_delay_seconds=0, client=client)
+        items = [item async for item in source.enrich(targets)]
+
+    assert len(items) == 3
+    assert isinstance(items[0], PaperRecord)
+    assert isinstance(items[1], ProviderRecordRejection)
+    assert isinstance(items[2], PaperRecord)
+    assert [items[0].canonical_id, items[2].canonical_id] == ["paper-0", "paper-2"]
+    rejection = items[1]
+    assert rejection.target_canonical_id == "paper-1"
+    assert rejection.requested_lookup == "ARXIV:2408.12345"
+    assert rejection.conflict_type == "provider_lookup_mismatch"
+    assert rejection.details["expected_value"] == "2408.12345"
+    assert rejection.details["returned_value"] == returned_arxiv_id
+    raw_external_ids = rejection.details["raw_external_ids"]
+    assert isinstance(raw_external_ids, dict)
+    assert raw_external_ids.get("ArXiv") == returned_arxiv_id
+    assert rejection.incoming_identifiers.get("arxiv") == returned_arxiv_id
+    assert rejection.record.source_record_id not in {
+        items[0].source_record_id,
+        items[2].source_record_id,
+    }
+
+
+@pytest.mark.parametrize("lookup_namespace", ["doi", "semantic_scholar"])
+@pytest.mark.asyncio
+async def test_semantic_scholar_quarantines_other_exact_id_mismatches(
+    lookup_namespace: str,
+) -> None:
     paper = _fixture_paper()
-    paper["externalIds"] = {"DOI": "10.9999/unrelated"}
+    if lookup_namespace == "doi":
+        target = EnrichmentTarget(canonical_id="paper-doi", doi="10.1234/expected")
+        paper["externalIds"] = {"DOI": "10.1234/returned"}
+        expected_lookup = "DOI:10.1234/expected"
+        expected_value = "10.1234/expected"
+        returned_value = "10.1234/returned"
+    else:
+        target = EnrichmentTarget(canonical_id="paper-s2", semantic_scholar_id="d" * 40)
+        paper["paperId"] = "e" * 40
+        expected_lookup = "d" * 40
+        expected_value = "d" * 40
+        returned_value = "e" * 40
 
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, json=[paper], request=request)
 
-    target = EnrichmentTarget(canonical_id="paper-1", doi="10.1234/example.001")
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
         source = SemanticScholarEnricher(request_delay_seconds=0, client=client)
-        with pytest.raises(SourceParseError, match="mismatched DOI"):
-            _ = [record async for record in source.enrich([target])]
+        items = [item async for item in source.enrich([target])]
+
+    assert len(items) == 1
+    assert isinstance(items[0], ProviderRecordRejection)
+    assert items[0].requested_lookup == expected_lookup
+    assert items[0].details["lookup_namespace"] == lookup_namespace
+    assert items[0].details["expected_value"] == expected_value
+    assert items[0].details["returned_value"] == returned_value
 
 
 @pytest.mark.asyncio
@@ -164,8 +310,12 @@ async def test_semantic_scholar_emits_cross_target_duplicate_for_reconciliation(
         source = SemanticScholarEnricher(request_delay_seconds=0, client=client)
         records = [record async for record in source.enrich(targets)]
 
-    assert [record.canonical_id for record in records] == ["paper-arxiv", "paper-doi"]
-    assert records[0].semantic_scholar_id == records[1].semantic_scholar_id
+    assert len(records) == 2
+    first, second = records
+    assert isinstance(first, PaperRecord)
+    assert isinstance(second, PaperRecord)
+    assert [first.canonical_id, second.canonical_id] == ["paper-arxiv", "paper-doi"]
+    assert first.semantic_scholar_id == second.semantic_scholar_id
 
 
 @pytest.mark.asyncio

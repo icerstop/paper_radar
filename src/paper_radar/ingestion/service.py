@@ -18,8 +18,8 @@ from paper_radar.db.repositories import (
 )
 from paper_radar.domain.enums import RunStatus, UpsertAction
 from paper_radar.domain.errors import SourceParseError, SourceRateLimited
-from paper_radar.domain.models import IngestionRunResult, PaperRecord
-from paper_radar.sources.base import PaperEnricher, PaperSource
+from paper_radar.domain.models import IngestionRunResult, PaperRecord, ProviderRecordRejection
+from paper_radar.sources.base import PaperEnricher, PaperSource, ProviderStreamItem
 
 logger = logging.getLogger(__name__)
 
@@ -179,8 +179,6 @@ class IngestionService:
                 if completed_provider_count > 0 or processed > 0
                 else RunStatus.FAILED
             )
-        elif conflicts or rejected:
-            status = RunStatus.PARTIAL_SUCCESS
         else:
             status = RunStatus.SUCCESS
 
@@ -223,7 +221,7 @@ class IngestionService:
         self,
         *,
         state: _ProviderState,
-        records: AsyncIterator[PaperRecord],
+        records: AsyncIterator[ProviderStreamItem],
         run_id: UUID,
         phase: str,
     ) -> None:
@@ -236,9 +234,12 @@ class IngestionService:
             },
         )
         try:
-            async for record in records:
+            async for item in records:
                 state.fetched += 1
-                self._persist_record(record=record, state=state, run_id=run_id)
+                if isinstance(item, ProviderRecordRejection):
+                    self._persist_rejection(rejection=item, state=state, run_id=run_id)
+                else:
+                    self._persist_record(record=item, state=state, run_id=run_id)
         except Exception as exc:
             state.error = exc
             logger.error(
@@ -251,6 +252,39 @@ class IngestionService:
                 },
                 exc_info=True,
             )
+
+    def _persist_rejection(
+        self,
+        *,
+        rejection: ProviderRecordRejection,
+        state: _ProviderState,
+        run_id: UUID,
+    ) -> None:
+        record_source = rejection.record.source_name.strip().casefold()
+        if record_source != state.name:
+            raise SourceParseError(
+                f"provider {state.name!r} rejected a record labelled {record_source!r}",
+                source=state.name,
+            )
+        seen_at = self._now()
+        with self._session_factory.begin() as session:
+            ConflictRepository(session).record_provider_rejection(
+                rejection=rejection,
+                seen_at=seen_at,
+                source_run_result_id=state.source_result_id,
+            )
+        state.rejected += 1
+        state.conflicts += 1
+        logger.warning(
+            "Quarantined contradictory provider response",
+            extra={
+                "run_id": str(run_id),
+                "source": state.name,
+                "source_record_id": rejection.record.source_record_id,
+                "operation": "reconcile",
+                "status": rejection.conflict_type,
+            },
+        )
 
     def _persist_record(
         self,
@@ -364,8 +398,6 @@ class IngestionService:
                     provider_status = "RATE_LIMITED"
                 elif state.error is not None:
                     provider_status = "FAILED"
-                elif state.conflicts or state.rejected:
-                    provider_status = "PARTIAL_SUCCESS"
                 else:
                     provider_status = "SUCCESS"
                 repository.finish_source(

@@ -21,6 +21,7 @@ from paper_radar.domain.errors import (
 logger = logging.getLogger(__name__)
 
 TRANSIENT_STATUSES = frozenset({408, 425, 429, 500, 502, 503, 504})
+MAX_ERROR_RESPONSE_CHARS = 4_096
 
 Sleep = Callable[[float], Awaitable[None]]
 MonotonicClock = Callable[[], float]
@@ -242,6 +243,7 @@ class ResilientHttpClient:
                 f"{self.source} rejected the request with HTTP {response.status_code}",
                 source=self.source,
                 status_code=response.status_code,
+                response_body=response.text[:MAX_ERROR_RESPONSE_CHARS],
             )
 
         raise AssertionError("bounded provider retry loop exhausted unexpectedly")
