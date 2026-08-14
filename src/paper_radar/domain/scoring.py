@@ -78,6 +78,13 @@ class TopicProfile(DomainModel):
     strong_topics: tuple[TopicRule, ...] = Field(min_length=1)
     secondary_topics: tuple[TopicRule, ...] = Field(min_length=1)
     negative_contexts: tuple[TopicRule, ...] = Field(min_length=1)
+    # Secondary-topic phrases are generic to the thesis (NLP, multilingual,
+    # embeddings, RAG, ...) and are individually cheap to match across several
+    # metadata locations at once. Without a document already carrying strong-
+    # topic evidence, secondary matches must not be able to accumulate into a
+    # high-priority score on their own; this integer percentage scales every
+    # secondary contribution down in that case only.
+    secondary_without_strong_scale: int = Field(ge=1, le=100)
 
     @model_validator(mode="after")
     def rule_keys_are_globally_unique(self) -> Self:

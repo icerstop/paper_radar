@@ -20,7 +20,7 @@ from paper_radar.domain.scoring import (
 from paper_radar.ingestion.normalize import normalize_title
 from paper_radar.ranking.profile import load_topic_profile
 
-LEXICAL_ALGORITHM_VERSION = "lexical_v1"
+LEXICAL_ALGORITHM_VERSION = "lexical_v2"
 
 _LOCATION_ORDER = {
     RankingLocation.TITLE: 0,
@@ -130,6 +130,12 @@ class LexicalScorer:
             values=values,
             multipliers=multipliers,
         )
+        # A document with no strong-topic evidence at all must not be able to
+        # reach a high-priority score purely by accumulating generic secondary
+        # phrases (NLP, multilingual, embeddings, ...) across several metadata
+        # locations at once. Secondary matches remain full-strength once at
+        # least one strong-topic match already established relevance.
+        has_strong_topic_evidence = bool(reasons)
         self._append_matches(
             reasons,
             rules=self._secondary_rules,
@@ -137,6 +143,9 @@ class LexicalScorer:
             direction=ContributionDirection.POSITIVE,
             values=values,
             multipliers=multipliers,
+            scale=(
+                None if has_strong_topic_evidence else self.profile.secondary_without_strong_scale
+            ),
         )
         self._append_matches(
             reasons,
@@ -195,6 +204,7 @@ class LexicalScorer:
         direction: ContributionDirection,
         values: dict[RankingLocation, tuple[str, ...]],
         multipliers: dict[RankingLocation, int],
+        scale: int | None = None,
     ) -> None:
         sign = 1 if direction is ContributionDirection.POSITIVE else -1
         for rule in rules:
@@ -203,6 +213,8 @@ class LexicalScorer:
                 if match is None:
                     continue
                 magnitude = _scaled_contribution(rule.rule.weight, multipliers[location])
+                if scale is not None:
+                    magnitude = _scaled_contribution(magnitude, scale)
                 if magnitude == 0:
                     continue
                 reasons.append(

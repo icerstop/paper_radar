@@ -136,7 +136,7 @@ def test_ranking_persists_explanations_and_orders_score_recency_then_id(
         assert len(scores) == 4
         assert scores[0].reasons[0]["contribution"] > 0
         assert scores[0].features["raw_score"] >= scores[0].score_value
-        assert scores[0].features["profile_version"] == "1.0.0"
+        assert scores[0].features["profile_version"] == "1.1.0"
         assert scores[0].features["recency_at"] == (WINDOW_START + timedelta(days=2)).isoformat()
         assert len(scores[0].input_hash) == 64
         persisted_published = session.get(Paper, published_id)

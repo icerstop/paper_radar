@@ -1,12 +1,24 @@
 profile_name = "thesis_ai_nlp_v1"
-profile_version = "1.0.0"
+profile_version = "1.1.0"
 description = "Thesis-focused AI, NLP, authorship, style, detection, and provenance profile."
+
+# Secondary matches (generic NLP/multilingual/embeddings/RAG terms) are scaled
+# to this percentage of their normal contribution whenever a document has no
+# strong-topic evidence at all, so generic signals alone cannot accumulate a
+# high-priority score. Full-strength once any strong-topic phrase matched.
+secondary_without_strong_scale = 35
 
 [location_multipliers]
 title = 100
 abstract = 45
 category = 25
-topic = 30
+# Provider-assigned topics (for example OpenAlex's automated classifier) are
+# third-party, unmoderated metadata rather than text the paper's own authors
+# wrote. In practice a meaningful share of "strong topic" phrase matches
+# sourced only from provider topics are false positives (the classifier
+# assigns a low-confidence, tangentially related topic label), so a topic
+# match is weighted below even the coarse, author-declared arXiv category.
+topic = 8
 
 [[strong_topics]]
 key = "authorship_attribution"
