@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom"
+      xmlns:opensearch="http://a9.com/-/spec/opensearch/1.1/"
+      xmlns:arxiv="http://arxiv.org/schemas/atom">
+  <id>https://export.arxiv.org/api/example</id>
+  <title>Synthetic Paper Radar fixture</title>
+  <updated>2024-08-23T00:00:00Z</updated>
+  <opensearch:totalResults>2</opensearch:totalResults>
+  <opensearch:startIndex>0</opensearch:startIndex>
+  <opensearch:itemsPerPage>2</opensearch:itemsPerPage>
+  <entry>
+    <id>https://arxiv.org/abs/2408.12345v2</id>
+    <updated>2024-08-22T12:30:00Z</updated>
+    <published>2024-08-20T10:00:00Z</published>
+    <title>
+      A   Synthetic Study of   Text Provenance
+    </title>
+    <summary>
+      We test a synthetic provenance method using a controlled benchmark.
+    </summary>
+    <author><name>Ada Example</name></author>
+    <author><name>Jan Testowy</name></author>
+    <category term="cs.CL" />
+    <category term="cs.AI" />
+    <arxiv:primary_category term="cs.CL" />
+    <arxiv:doi>https://doi.org/10.1234/EXAMPLE.001</arxiv:doi>
+    <arxiv:journal_ref>Journal of Synthetic Fixtures 1 (2024)</arxiv:journal_ref>
+    <link rel="alternate" type="text/html" href="https://arxiv.org/abs/2408.12345v2" />
+    <link title="pdf" type="application/pdf" href="https://arxiv.org/pdf/2408.12345v2" />
+  </entry>
+  <entry>
+    <id>https://arxiv.org/abs/2408.54321v1</id>
+    <updated>2024-08-21T09:00:00Z</updated>
+    <published>2024-08-21T09:00:00Z</published>
+    <title>Another Synthetic NLP Paper</title>
+    <summary>A second minimal record used to verify ordering and pagination.</summary>
+    <author><name>Grace Fixture</name></author>
+    <category term="cs.LG" />
+    <arxiv:primary_category term="cs.LG" />
+    <link rel="alternate" href="https://arxiv.org/abs/2408.54321v1" />
+  </entry>
+</feed>

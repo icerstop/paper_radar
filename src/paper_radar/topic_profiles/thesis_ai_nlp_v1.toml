@@ -1,0 +1,157 @@
+profile_name = "thesis_ai_nlp_v1"
+profile_version = "1.0.0"
+description = "Thesis-focused AI, NLP, authorship, style, detection, and provenance profile."
+
+[location_multipliers]
+title = 100
+abstract = 45
+category = 25
+topic = 30
+
+[[strong_topics]]
+key = "authorship_attribution"
+weight = 44
+phrases = [
+  "authorship attribution",
+  "author attribution",
+  "writer attribution",
+  "author identification",
+  "writer identification",
+]
+
+[[strong_topics]]
+key = "authorship_verification"
+weight = 44
+phrases = ["authorship verification", "author verification", "writer verification"]
+
+[[strong_topics]]
+key = "stylometry"
+weight = 40
+phrases = ["stylometry", "stylometric analysis", "stylometric features"]
+
+[[strong_topics]]
+key = "writing_style_representation"
+weight = 30
+phrases = [
+  "writing style representation",
+  "linguistic style representation",
+  "stylistic representation",
+  "author style representation",
+]
+
+[[strong_topics]]
+key = "author_embeddings"
+weight = 30
+phrases = ["author embeddings", "authorship embeddings", "writer embeddings", "style embeddings"]
+
+[[strong_topics]]
+key = "text_style_transfer"
+weight = 40
+phrases = ["text style transfer", "textual style transfer", "writing style transfer"]
+
+[[strong_topics]]
+key = "style_imitation"
+weight = 34
+phrases = [
+  "author style imitation",
+  "writing style imitation",
+  "author impersonation",
+  "writer impersonation",
+]
+
+[[strong_topics]]
+key = "generated_text_detection"
+weight = 44
+phrases = [
+  "ai generated text detection",
+  "detection of ai generated text",
+  "llm generated text detection",
+  "detection of llm generated text",
+  "machine generated text detection",
+  "detection of machine generated text",
+  "synthetic text detection",
+  "llm text detection",
+]
+
+[[strong_topics]]
+key = "text_provenance"
+weight = 34
+phrases = ["text provenance", "generated text provenance", "provenance of generated text"]
+
+[[strong_topics]]
+key = "text_watermarking"
+weight = 32
+phrases = [
+  "text watermarking",
+  "language model watermarking",
+  "generated text watermarking",
+  "watermarking generated text",
+]
+
+[[secondary_topics]]
+key = "natural_language_processing"
+weight = 10
+phrases = ["natural language processing", "computational linguistics", "nlp", "cs cl"]
+
+[[secondary_topics]]
+key = "llm_evaluation"
+weight = 10
+phrases = ["llm evaluation", "language model evaluation", "evaluating language models"]
+
+[[secondary_topics]]
+key = "explainable_ai"
+weight = 8
+phrases = ["explainable ai", "explainable artificial intelligence", "xai", "interpretability"]
+
+[[secondary_topics]]
+key = "multilingual_nlp"
+weight = 8
+phrases = ["multilingual nlp", "multilingual", "cross lingual", "cross language"]
+
+[[secondary_topics]]
+key = "representation_learning"
+weight = 7
+phrases = ["representation learning", "learned representations"]
+
+[[secondary_topics]]
+key = "text_generation"
+weight = 7
+phrases = ["text generation", "language generation", "natural language generation"]
+
+[[secondary_topics]]
+key = "embeddings"
+weight = 6
+phrases = ["embedding", "embeddings", "sentence embeddings", "text embeddings"]
+
+[[secondary_topics]]
+key = "retrieval_rag"
+weight = 6
+phrases = ["information retrieval", "retrieval augmented generation", "rag"]
+
+[[secondary_topics]]
+key = "agents"
+weight = 5
+phrases = ["ai agent", "ai agents", "agentic ai", "language model agents"]
+
+[[negative_contexts]]
+key = "feature_attribution_context"
+weight = 48
+phrases = [
+  "feature attribution",
+  "integrated gradients",
+  "shap",
+  "shap values",
+  "model attribution",
+  "attribution methods for explaining",
+]
+
+[[negative_contexts]]
+key = "visual_style_transfer_context"
+weight = 48
+phrases = [
+  "artistic style transfer",
+  "image style transfer",
+  "neural style transfer",
+  "visual style transfer",
+  "diffusion style transfer",
+]

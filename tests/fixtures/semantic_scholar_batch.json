@@ -1,0 +1,48 @@
+[
+  {
+    "paperId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "externalIds": {
+      "ArXiv": "2408.12345",
+      "DOI": "10.1234/EXAMPLE.001",
+      "ACL": "2024.synthetic-1",
+      "CorpusId": 987654321
+    },
+    "url": "https://www.semanticscholar.org/paper/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "title": "Authorship Verification Using Contrastive Style Embeddings",
+    "abstract": "We verify authorship robustly.",
+    "authors": [
+      {
+        "authorId": "1001",
+        "name": "Ada Example"
+      },
+      {
+        "authorId": "1002",
+        "name": "Jan Testowy"
+      }
+    ],
+    "publicationDate": "2024-08-22",
+    "year": 2024,
+    "venue": "Transactions on Synthetic Research",
+    "publicationTypes": [
+      "JournalArticle"
+    ],
+    "citationCount": 19,
+    "influentialCitationCount": 4,
+    "referenceCount": 42,
+    "isOpenAccess": true,
+    "openAccessPdf": {
+      "url": "https://arxiv.org/pdf/2408.12345",
+      "status": "GREEN",
+      "license": "CCBY"
+    },
+    "fieldsOfStudy": [
+      "Computer Science"
+    ],
+    "s2FieldsOfStudy": [
+      {
+        "category": "Linguistics",
+        "source": "s2-fos-model"
+      }
+    ]
+  }
+]

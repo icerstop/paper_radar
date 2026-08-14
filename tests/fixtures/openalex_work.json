@@ -1,0 +1,93 @@
+{
+  "meta": {
+    "count": 1,
+    "next_cursor": null
+  },
+  "results": [
+    {
+      "id": "https://openalex.org/W1234567890",
+      "ids": {
+        "openalex": "https://openalex.org/W1234567890",
+        "doi": "https://doi.org/10.1234/example.001",
+        "pmid": "https://pubmed.ncbi.nlm.nih.gov/12345678"
+      },
+      "doi": "https://doi.org/10.1234/example.001",
+      "title": "Authorship Verification Using Contrastive Style Embeddings",
+      "display_name": "Authorship Verification Using Contrastive Style Embeddings",
+      "abstract_inverted_index": {
+        "We": [0],
+        "verify": [1],
+        "authorship": [2],
+        "robustly.": [3]
+      },
+      "authorships": [
+        {
+          "raw_author_name": "Ada Example",
+          "author": {
+            "display_name": "Ada Example"
+          }
+        },
+        {
+          "raw_author_name": null,
+          "author": {
+            "display_name": "Jan Testowy"
+          }
+        }
+      ],
+      "publication_date": "2024-08-22",
+      "primary_location": {
+        "landing_page_url": "https://doi.org/10.1234/example.001",
+        "pdf_url": null,
+        "source": {
+          "display_name": "Transactions on Synthetic Research"
+        }
+      },
+      "best_oa_location": {
+        "landing_page_url": "https://arxiv.org/abs/2408.12345",
+        "pdf_url": "https://arxiv.org/pdf/2408.12345",
+        "source": {
+          "display_name": "arXiv"
+        }
+      },
+      "locations": [
+        {
+          "landing_page_url": "https://arxiv.org/abs/2408.12345v2",
+          "pdf_url": "https://arxiv.org/pdf/2408.12345v2"
+        }
+      ],
+      "type": "article",
+      "topics": [
+        {
+          "id": "https://openalex.org/T10001",
+          "display_name": "Authorship Attribution",
+          "score": 0.98
+        },
+        {
+          "id": "https://openalex.org/T10002",
+          "display_name": "Natural Language Processing",
+          "score": 0.91
+        }
+      ],
+      "language": "en",
+      "open_access": {
+        "is_oa": true,
+        "oa_status": "green",
+        "oa_url": "https://arxiv.org/pdf/2408.12345",
+        "any_repository_has_fulltext": true
+      },
+      "cited_by_count": 17,
+      "referenced_works_count": 42,
+      "has_fulltext": true,
+      "has_content": {
+        "pdf": true,
+        "grobid_xml": false
+      },
+      "content_urls": {
+        "pdf": "https://content.openalex.org/works/W1234567890.pdf",
+        "grobid_xml": null
+      },
+      "is_retracted": false,
+      "updated_date": "2026-08-12T09:30:00"
+    }
+  ]
+}

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom"
+      xmlns:opensearch="http://a9.com/-/spec/opensearch/1.1/">
+  <opensearch:totalResults>1</opensearch:totalResults>
+  <opensearch:startIndex>0</opensearch:startIndex>
+  <opensearch:itemsPerPage>1</opensearch:itemsPerPage>
+  <entry>
+    <id>https://export.arxiv.org/api/errors#bad_query</id>
+    <title>Error</title>
+    <summary>The synthetic query is invalid.</summary>
+    <updated>2024-08-23T00:00:00Z</updated>
+  </entry>
+</feed>
