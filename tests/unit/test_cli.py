@@ -1,3 +1,4 @@
+import re
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -26,11 +27,12 @@ def test_cli_help_has_no_database_or_network_side_effects() -> None:
 
 def test_ingest_help_is_available() -> None:
     result = CliRunner().invoke(app, ["ingest", "--help"])
+    output = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", result.output)
 
     assert result.exit_code == 0
-    assert "--window" in result.output
-    assert "--since" in result.output
-    assert "--until" in result.output
+    assert "--window" in output
+    assert "--since" in output
+    assert "--until" in output
 
 
 def test_window_interval_is_utc_and_half_open() -> None:
