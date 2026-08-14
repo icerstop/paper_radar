@@ -7,6 +7,7 @@ import re
 from collections.abc import Sequence
 from contextlib import AsyncExitStack
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Annotated
 
 import typer
@@ -19,6 +20,21 @@ from paper_radar.db.session import create_engine, create_session_factory
 from paper_radar.domain.enums import RunStatus
 from paper_radar.domain.models import IngestionRunResult
 from paper_radar.domain.scoring import ScoreReason, TopicProfile
+from paper_radar.evaluation.metrics import (
+    EvalMetricsError,
+    compute_metrics,
+    format_report,
+    read_labeled_papers,
+)
+from paper_radar.evaluation.sampling import (
+    DEFAULT_REMAINDER_SAMPLE_SIZE,
+    DEFAULT_SAMPLE_SEED,
+    DEFAULT_TOP_CENSUS_SIZE,
+    EvalSampleError,
+    build_eval_sample,
+    write_eval_sample_csv,
+    write_eval_sample_manifest,
+)
 from paper_radar.ingestion.service import IngestionService
 from paper_radar.logging import configure_logging
 from paper_radar.ranking import LexicalScorer, load_topic_profile, load_topic_profile_path
@@ -44,6 +60,11 @@ app = typer.Typer(
 )
 db_app = typer.Typer(help="Manage the local metadata database.", no_args_is_help=True)
 app.add_typer(db_app, name="db")
+eval_app = typer.Typer(
+    help="Manual-labeling evaluation workflow for deterministic ranking quality.",
+    no_args_is_help=True,
+)
+app.add_typer(eval_app, name="eval")
 
 _DURATION_RE = re.compile(r"^(?P<amount>[1-9]\d*)(?P<unit>[smhdw])$")
 _DURATION_UNITS = {
@@ -488,6 +509,110 @@ def list_papers(
         raise typer.Exit(code=1)
     run_id, papers = result
     _render_ranked_papers(papers, run_id=run_id, limit=selected_limit)
+
+
+@eval_app.command("export-sample")
+def eval_export_sample(
+    ranking_run_id: Annotated[
+        str | None,
+        typer.Option(help="Ranking run to sample from. Defaults to the latest successful run."),
+    ] = None,
+    top_census_size: Annotated[
+        int,
+        typer.Option(
+            min=1,
+            help="Ranks 1..N included as a full deterministic census (inclusion probability 1).",
+        ),
+    ] = DEFAULT_TOP_CENSUS_SIZE,
+    remainder_size: Annotated[
+        int,
+        typer.Option(
+            min=0,
+            help=(
+                "Simple-random-sample size drawn from ranks below the census, "
+                "each with equal inclusion probability n/M."
+            ),
+        ),
+    ] = DEFAULT_REMAINDER_SAMPLE_SIZE,
+    seed: Annotated[
+        int,
+        typer.Option(help="Deterministic RNG seed for the remainder SRS draw."),
+    ] = DEFAULT_SAMPLE_SEED,
+    output: Annotated[
+        Path,
+        typer.Option(help="CSV output path."),
+    ] = Path("data/eval/eval_sample_v2.csv"),
+    force: Annotated[
+        bool,
+        typer.Option(help="Overwrite an existing output file."),
+    ] = False,
+) -> None:
+    """Export a top-census-plus-SRS-remainder sample of recent papers for manual labeling."""
+
+    if output.exists() and not force:
+        typer.echo(
+            f"{output} already exists; pass --force to overwrite (this would discard any "
+            "labels already entered).",
+            err=True,
+        )
+        raise typer.Exit(code=1)
+
+    settings = Settings()
+    configure_logging(settings.log_level)
+    engine = create_engine(settings.database_url)
+    try:
+        with create_session_factory(engine)() as session:
+            try:
+                result = build_eval_sample(
+                    session,
+                    ranking_run_id=ranking_run_id,
+                    top_census_size=top_census_size,
+                    remainder_sample_size=remainder_size,
+                    seed=seed,
+                )
+            except EvalSampleError as exc:
+                typer.echo(str(exc), err=True)
+                raise typer.Exit(code=1) from exc
+    finally:
+        engine.dispose()
+
+    write_eval_sample_csv(result, output)
+    manifest_path = output.with_suffix(".manifest.json")
+    write_eval_sample_manifest(result, manifest_path)
+
+    typer.echo(f"Wrote {len(result.papers)} paper(s) to {output}")
+    typer.echo(f"Manifest: {manifest_path}")
+    typer.echo(
+        f"Ranking run: {result.ranking_run_id} "
+        f"(profile {result.profile_id}, algorithm {result.algorithm_version})"
+    )
+    typer.echo(f"Sampling method: {result.sampling_method}  seed: {result.sample_seed}")
+    typer.echo(f"Population size (N): {result.population_size}")
+    typer.echo(f"Top census: ranks 1..{result.top_census_size} (inclusion probability = 1)")
+    typer.echo(
+        f"Remainder: M={result.remainder_population_size}, n={result.remainder_sample_size}, "
+        f"inclusion probability = {result.remainder_inclusion_probability:.6f}, "
+        f"sampling weight = {(1 / result.remainder_inclusion_probability if result.remainder_inclusion_probability else float('nan')):.4f}"
+    )
+
+
+@eval_app.command("score")
+def eval_score(
+    csv_path: Annotated[
+        Path,
+        typer.Argument(help="Manually labeled CSV produced by `eval export-sample`."),
+    ],
+) -> None:
+    """Compute exact Precision@K, estimated corpus Recall@K, and judged-pool NDCG@K."""
+
+    try:
+        papers = read_labeled_papers(csv_path)
+        result = compute_metrics(papers)
+    except EvalMetricsError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(code=1) from exc
+
+    typer.echo(format_report(csv_path, result))
 
 
 if __name__ == "__main__":  # pragma: no cover - console entry point covers this path.
