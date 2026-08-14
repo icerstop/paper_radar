@@ -122,6 +122,29 @@ def test_read_labeled_papers_requires_known_columns(tmp_path: Path) -> None:
         read_labeled_papers(path)
 
 
+def test_read_labeled_papers_tolerates_a_leading_byte_order_mark(tmp_path: Path) -> None:
+    # Regression test: Excel's "CSV UTF-8" export commonly prepends a BOM.
+    # Reading that with plain utf-8 glues U+FEFF onto the first header cell
+    # ("paper_id" becomes "﻿paper_id"), which used to fail the exact
+    # column-name check for paper_id specifically while every other column
+    # matched fine.
+    path = tmp_path / "sample.csv"
+    _write_csv(path, [_row(1, 3)])
+    path.write_bytes(b"\xef\xbb\xbf" + path.read_bytes())
+
+    papers = read_labeled_papers(path)
+
+    assert papers == [
+        LabeledPaper(
+            paper_id=1,
+            lexical_rank=1,
+            relevance=3,
+            sample_component=TOP_CENSUS_COMPONENT,
+            sampling_weight=1.0,
+        )
+    ]
+
+
 def test_read_labeled_papers_accepts_a_fully_labeled_csv(tmp_path: Path) -> None:
     path = tmp_path / "sample.csv"
     _write_csv(path, [_row(1, 3), _row(2, 0, component=REMAINDER_SRS_COMPONENT, weight=2.5)])

@@ -133,9 +133,18 @@ def read_labeled_papers(path: Path) -> list[LabeledPaper]:
     fails loudly rather than silently skipping unlabeled rows, since a
     skipped row inside a required cutoff window would silently corrupt
     Precision/Recall/NDCG.
+
+    Uses `utf-8-sig` rather than plain `utf-8` because spreadsheet tools
+    (Excel in particular) commonly re-save a "CSV UTF-8" export with a
+    leading byte-order mark; under plain `utf-8` that BOM survives decoding
+    as a literal U+FEFF glued onto the first header name, so the first
+    required column (`paper_id`) silently fails an exact-match column check
+    while every other column matches fine. `utf-8-sig` strips a BOM when
+    present and is otherwise identical to `utf-8`, so it is safe for files
+    without one too.
     """
 
-    with path.open(newline="", encoding="utf-8") as handle:
+    with path.open(newline="", encoding="utf-8-sig") as handle:
         reader = csv.DictReader(handle)
         if reader.fieldnames is None:
             raise EvalMetricsError(f"{path} has no header row")
