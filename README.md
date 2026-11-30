@@ -1,5 +1,17 @@
 # Paper Radar
 
+[![CI](https://github.com/icerstop/paper_radar/actions/workflows/ci.yml/badge.svg)](https://github.com/icerstop/paper_radar/actions/workflows/ci.yml)
+![Python 3.12](https://img.shields.io/badge/python-3.12-blue)
+
+**A research-paper radar for a thesis: find new papers on arXiv, OpenAlex and Semantic Scholar, merge the duplicates and rank them by relevance, with every score explained.**
+
+- **Multi-source ingestion:** arXiv categories, OpenAlex topic search and Semantic Scholar enrichment.
+- **Provenance-preserving merge:** every provider payload is kept; conflicting identifiers are flagged, not silently merged.
+- **Explainable ranking:** deterministic scoring from a TOML topic profile, with signed reasons and full score history.
+- **Built to be trusted:** strict mypy, ruff, offline tests with sanitized fixtures, and Alembic migrations on SQLite.
+
+## Overview
+
 Paper Radar is a Python 3.12 command-line application that discovers recent scholarly
 papers, reconciles records from multiple providers into a provenance-preserving SQLite
 corpus, and produces an explainable deterministic ranking for an AI/NLP thesis workflow.
